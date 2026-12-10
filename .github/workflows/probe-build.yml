@@ -1,0 +1,108 @@
+name: Probe Build (virtual display)
+
+# Builds ONLY the GMS debug APK for the virtual-display probe branch and publishes it
+# as a prerelease asset so it can be downloaded without a GitHub token.
+# This workflow lives on the probe branch only; it never touches main.
+# Delete the prerelease + tag when the probe is done.
+
+on:
+  push:
+    branches: ['probe/**']
+
+permissions:
+  contents: write
+
+env:
+  CLOUDFLARED_GO_VERSION: '1.27.3'
+
+jobs:
+  build-probe-debug:
+    name: Build GMS debug APK (probe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Resolve cloudflared build inputs
+        id: cloudflared-inputs
+        run: |
+          echo "commit=$(git rev-parse HEAD:vendor/cloudflared)" >> "$GITHUB_OUTPUT"
+          echo "ndk=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache cloudflared Android native
+        id: cache-cloudflared
+        uses: actions/cache@v6
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libcloudflared.so
+            app/src/main/jniLibs/x86_64/libcloudflared.so
+          key: cloudflared-android-${{ runner.os }}-go${{ env.CLOUDFLARED_GO_VERSION }}-ndk${{ steps.cloudflared-inputs.outputs.ndk }}-${{ steps.cloudflared-inputs.outputs.commit }}-${{ hashFiles('.gitmodules', 'Makefile', 'vendor/cloudflared/**/*.go', 'vendor/cloudflared/go.mod', 'vendor/cloudflared/go.sum') }}
+
+      - name: Cache ngrok-java Android native
+        id: cache-ngrok-android
+        uses: actions/cache@v6
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libngrok_java.so
+            app/src/main/jniLibs/x86_64/libngrok_java.so
+            vendor/ngrok-java/ngrok-java/target/ngrok-java-1.2.0-SNAPSHOT.jar
+            vendor/ngrok-java/ngrok-java-native/target/ngrok-java-native-classes.jar
+          key: ngrok-android-v2-${{ runner.os }}-${{ hashFiles('.gitmodules', 'vendor/ngrok-java/**/*.toml', 'vendor/ngrok-java/**/pom.xml', 'vendor/ngrok-java/ngrok-java-native/src/**', 'vendor/ngrok-java/**/Cargo.lock', 'vendor/ngrok-java/ngrok-java-native/build.rs') }}
+
+      - name: Set up Go
+        if: steps.cache-cloudflared.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.CLOUDFLARED_GO_VERSION }}
+
+      - name: Set up Rust
+        if: steps.cache-ngrok-android.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Compile cloudflared for Android
+        if: steps.cache-cloudflared.outputs.cache-hit != 'true'
+        run: make compile-cloudflared
+
+      - name: Compile ngrok-java native for Android
+        if: steps.cache-ngrok-android.outputs.cache-hit != 'true'
+        run: make compile-ngrok-native
+        env:
+          JAVA_11_HOME: ${{ env.JAVA_HOME }}
+          JAVA_17_HOME: ${{ env.JAVA_HOME }}
+
+      - name: Build GMS debug APK
+        run: ./gradlew assembleGmsDebug
+
+      - name: Upload GMS debug APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-gms-debug-probe
+          path: app/build/outputs/apk/gms/debug/app-gms-debug.apk
+          retention-days: 30
+
+      - name: Publish prerelease with the probe APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="probe-vd-${{ github.run_number }}"
+          gh release create "$TAG" \
+            --prerelease \
+            --title "Probe build $TAG" \
+            --notes "Virtual-display probe debug APK from branch ${{ github.ref_name }} (${{ github.sha }}). Probe-only build, not for general use. Delete this prerelease + tag when the probe is done." \
+            app/build/outputs/apk/gms/debug/app-gms-debug.apk
+          echo "Probe APK: https://github.com/${{ github.repository }}/releases/download/$TAG/app-gms-debug.apk"
