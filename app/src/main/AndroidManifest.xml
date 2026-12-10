@@ -202,6 +202,16 @@
             android:excludeFromRecents="true"
             android:noHistory="true" />
 
+        <!-- Virtual-display probe (probe branch only): runs the one-shot probe from adb.
+             Same DUMP gate as the trampoline — only `adb shell am start` can launch it. -->
+        <activity
+            android:name=".services.probe.ProbeVirtualDisplayActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.AndroidRemoteControlMcp"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+
         <activity
             android:name=".ui.ApprovalActivity"
             android:exported="false"
