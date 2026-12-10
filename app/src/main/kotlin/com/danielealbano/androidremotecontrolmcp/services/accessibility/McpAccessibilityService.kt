@@ -344,9 +344,18 @@ class McpAccessibilityService : AccessibilityService() {
      * @return Bitmap of the screenshot, or null if capture failed or timed out.
      */
     suspend fun takeScreenshotBitmap(timeoutMs: Long = SCREENSHOT_TIMEOUT_MS): Bitmap? =
-        screenshotPacer.paced { captureScreenshotBitmap(timeoutMs) }
+        takeScreenshotBitmap(Display.DEFAULT_DISPLAY, timeoutMs)
 
-    private suspend fun captureScreenshotBitmap(timeoutMs: Long): Bitmap? =
+    /**
+     * Takes a screenshot of the given display using AccessibilityService.takeScreenshot() API.
+     * Same semantics as [takeScreenshotBitmap], but captures [displayId] instead of the default
+     * display — used by the virtual-display probe (and, later, the PiP viewer) to capture a
+     * virtual display. API 30+.
+     */
+    suspend fun takeScreenshotBitmap(displayId: Int, timeoutMs: Long = SCREENSHOT_TIMEOUT_MS): Bitmap? =
+        screenshotPacer.paced { captureScreenshotBitmap(displayId, timeoutMs) }
+
+    private suspend fun captureScreenshotBitmap(displayId: Int, timeoutMs: Long): Bitmap? =
         withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine { continuation ->
                 val executor = Executor { it.run() }
@@ -372,7 +381,7 @@ class McpAccessibilityService : AccessibilityService() {
                         }
                     }
 
-                takeScreenshot(Display.DEFAULT_DISPLAY, executor, callback)
+                takeScreenshot(displayId, executor, callback)
             }
         }
 
