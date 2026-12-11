@@ -396,9 +396,25 @@ object VirtualDisplayProbe {
         service: McpAccessibilityService,
         displayId: Int,
     ): Pair<AccessibilityWindowInfo, AccessibilityNodeInfo>? {
-        val window = service.getAccessibilityWindows().firstOrNull { it.displayId == displayId } ?: return null
-        val root = window.root ?: return null
-        return window to root
+        // Pick the window with the most nodes on the target display: the main
+        // app window, not a small overlay/popup. Coupang shows "팝업 창" popups
+        // with 3 nodes above the main "쿠팡" window with 89 nodes; firstOrNull
+        // grabbed the popup, so node click/scroll found nothing to tap.
+        var best: Pair<AccessibilityWindowInfo, AccessibilityNodeInfo>? = null
+        var bestCount = -1
+        for (window in service.getAccessibilityWindows()) {
+            if (window.displayId != displayId) continue
+            val root = window.root ?: continue
+            val count = countNodes(root, MAX_TRAVERSAL_NODES)
+            if (count > bestCount) {
+                best?.second?.recycle()
+                best = window to root
+                bestCount = count
+            } else {
+                root.recycle()
+            }
+        }
+        return best
     }
 
     @Suppress("TooGenericExceptionCaught")
