@@ -176,13 +176,22 @@ class McpAccessibilityService : AccessibilityService() {
     fun getRootNode(): AccessibilityNodeInfo? = rootInActiveWindow
 
     /**
-     * Returns all on-screen windows via [AccessibilityService.getWindows].
+     * Returns all on-screen windows via [AccessibilityService.getWindows],
+     * unioned with the hidden [AccessibilityService.getWindowsOnAllDisplays]
+     * (all displays, including virtual displays).
+     *
+     * The public getWindows() only returns the default display's windows
+     * (verified 2026-12-11: a scrcpy-created virtual display with Coupang on
+     * it was invisible to it). DSB's AgentAccessibilityService reads
+     * virtual-display windows via the hidden getWindowsOnAllDisplays()
+     * (SparseArray keyed by displayId), so the union is what makes
+     * virtual-display control possible.
      * Requires [AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS].
      *
      * @return List of [AccessibilityWindowInfo], or empty list if unavailable.
      */
-    fun getAccessibilityWindows(): List<AccessibilityWindowInfo> =
-        try {
+    fun getAccessibilityWindows(): List<AccessibilityWindowInfo> {
+        val viaPublic = try {
             windows ?: emptyList()
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Exception,
@@ -190,6 +199,42 @@ class McpAccessibilityService : AccessibilityService() {
             Log.w(TAG, "getWindows() failed: ${e.message}")
             emptyList()
         }
+        val viaHidden = getWindowsOnAllDisplays()
+        if (viaHidden.isEmpty()) return viaPublic
+        val byId = LinkedHashMap<Int, AccessibilityWindowInfo>()
+        for (w in viaPublic) byId[w.id] = w
+        for (w in viaHidden) byId[w.id] = w
+        return byId.values.toList()
+    }
+
+    /**
+     * Windows from ALL displays via the hidden
+     * AccessibilityService.getWindowsOnAllDisplays() (@hide, SparseArray
+     * keyed by displayId). Called via reflection because the API is hidden.
+     * Returns empty on failure (null result, reflection blocked, ...).
+     */
+    fun getWindowsOnAllDisplays(): List<AccessibilityWindowInfo> {
+        return try {
+            val method = AccessibilityService::class.java.getMethod("getWindowsOnAllDisplays")
+            @Suppress("UNCHECKED_CAST")
+            val all = method.invoke(this) as? android.util.SparseArray<List<AccessibilityWindowInfo>>
+            if (all == null) {
+                Log.w(TAG, "getWindowsOnAllDisplays() returned null")
+                return emptyList()
+            }
+            val out = mutableListOf<AccessibilityWindowInfo>()
+            for (i in 0 until all.size()) {
+                val list = all.valueAt(i)
+                if (list != null) out.addAll(list)
+            }
+            out
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            Log.w(TAG, "getWindowsOnAllDisplays() reflection failed: ${e.message}")
+            emptyList()
+        }
+    }
 
     /**
      * Returns the package name of the currently focused application,
