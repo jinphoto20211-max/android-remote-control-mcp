@@ -1064,7 +1064,8 @@ internal fun getFreshWindows(
     treeParser: AccessibilityTreeParser,
     accessibilityServiceProvider: AccessibilityServiceProvider,
     nodeCache: AccessibilityNodeCache,
-): MultiWindowResult = getFreshRead(treeParser, accessibilityServiceProvider, nodeCache).result
+    displayId: Int? = null,
+): MultiWindowResult = getFreshRead(treeParser, accessibilityServiceProvider, nodeCache, displayId).result
 
 /** A fresh read: its [result] and the node references it put in the node cache, by node id. See [getFreshRead]. */
 internal data class FreshRead(
@@ -1085,12 +1086,13 @@ internal fun getFreshRead(
     treeParser: AccessibilityTreeParser,
     accessibilityServiceProvider: AccessibilityServiceProvider,
     nodeCache: AccessibilityNodeCache,
+    displayId: Int? = null,
 ): FreshRead =
     // Serialize the entire clear+read+populate critical section against concurrent MCP requests:
     // clearing the shared framework node cache mid-traversal of another request would yield a torn
     // tree and flaky node-id resolution. See AccessibilityTreeLock.
     synchronized(AccessibilityTreeLock.monitor) {
-        getFreshReadLocked(treeParser, accessibilityServiceProvider, nodeCache)
+        getFreshReadLocked(treeParser, accessibilityServiceProvider, nodeCache, displayId)
     }
 
 @Suppress("LongMethod", "NestedBlockDepth", "ThrowsCount")
@@ -1098,6 +1100,7 @@ private fun getFreshReadLocked(
     treeParser: AccessibilityTreeParser,
     accessibilityServiceProvider: AccessibilityServiceProvider,
     nodeCache: AccessibilityNodeCache,
+    displayId: Int? = null,
 ): FreshRead {
     if (!accessibilityServiceProvider.isReady()) {
         throw McpToolException.PermissionDenied(
@@ -1122,7 +1125,15 @@ private fun getFreshReadLocked(
     // cache overwrite problem (Critical Finding 1).
     val accumulatedNodeMap = mutableMapOf<String, CachedNode>()
 
-    val accessibilityWindows = accessibilityServiceProvider.getAccessibilityWindows()
+    // Virtual-display reads: keep only windows on the requested display. The hidden
+    // getWindowsOnAllDisplays() (merged into getAccessibilityWindows) exposes every display's
+    // windows, so without this filter a virtual-display read would also parse the main screen.
+    val accessibilityWindows =
+        if (displayId != null) {
+            accessibilityServiceProvider.getAccessibilityWindows().filter { it.displayId == displayId }
+        } else {
+            accessibilityServiceProvider.getAccessibilityWindows()
+        }
 
     if (accessibilityWindows.isNotEmpty()) {
         try {
@@ -1198,7 +1209,16 @@ private fun getFreshReadLocked(
         }
     }
 
-    // Fallback to single-window mode
+    // Fallback to single-window mode — default display only. getRootNode() is
+    // rootInActiveWindow, which only ever returns the default display's active window,
+    // so it must not run for a virtual-display read: no windows there means the target
+    // display has nothing to read.
+    if (displayId != null) {
+        throw McpToolException.ActionFailed(
+            "No windows on display $displayId. " +
+                "The virtual display may be gone or the app may not be running on it.",
+        )
+    }
     val rootNode =
         accessibilityServiceProvider.getRootNode()
             ?: throw McpToolException.ActionFailed(
