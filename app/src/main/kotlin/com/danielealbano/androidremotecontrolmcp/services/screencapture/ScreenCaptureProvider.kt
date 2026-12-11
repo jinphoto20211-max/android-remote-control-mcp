@@ -18,6 +18,7 @@ interface ScreenCaptureProvider {
         quality: Int = DEFAULT_QUALITY,
         maxWidth: Int? = null,
         maxHeight: Int? = null,
+        displayId: Int? = null,
     ): Result<ScreenshotData>
 
     /**
@@ -33,6 +34,7 @@ interface ScreenCaptureProvider {
     suspend fun captureScreenshotBitmap(
         maxWidth: Int? = null,
         maxHeight: Int? = null,
+        displayId: Int? = null,
     ): Result<Bitmap>
 
     fun isScreenCaptureAvailable(): Boolean
