@@ -21,6 +21,12 @@ interface AccessibilityServiceProvider {
 
     fun getScreenInfo(): ScreenInfo
 
+    /**
+     * Screen info for a specific display (e.g. a virtual display). The size/density
+     * come from that display, not the default one.
+     */
+    fun getScreenInfo(displayId: Int): ScreenInfo
+
     fun isReady(): Boolean
 
     fun getContext(): Context?
