@@ -224,7 +224,7 @@ object VirtualDisplayProbe {
             while (System.currentTimeMillis() < deadline) {
                 val windows = service.getAccessibilityWindows()
                 allDisplayIds = windows.map { it.displayId }.distinct().sorted()
-                hiddenApiDisplayIds = service.getWindowsOnAllDisplays()
+                hiddenApiDisplayIds = service.getWindowsOnAllDisplaysReflective()
                     .map { it.displayId }.distinct().sorted()
                 Log.i(TAG, "step3 poll: ${windows.size} windows, displayIds=$allDisplayIds, hiddenApiDisplayIds=$hiddenApiDisplayIds")
                 foundWindow = windows.firstOrNull { it.displayId == virtualDisplayId }
@@ -233,7 +233,7 @@ object VirtualDisplayProbe {
             }
             val windowsNow = service.getAccessibilityWindows()
             allDisplayIds = windowsNow.map { it.displayId }.distinct().sorted()
-            hiddenApiDisplayIds = service.getWindowsOnAllDisplays()
+            hiddenApiDisplayIds = service.getWindowsOnAllDisplaysReflective()
                 .map { it.displayId }.distinct().sorted()
             virtualWindows = windowsNow.map { describeWindow(it) }
             virtualWindowFound = windowsNow.any { it.displayId == virtualDisplayId }
