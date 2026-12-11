@@ -78,6 +78,9 @@ class GetScreenStateHandler
             // Validated with a cursor too, although the cursor's page keeps the options of its fresh capture
             val annotate = parseAnnotate(arguments)
             val formatOptions = parseFormatOptions(arguments)
+            // Virtual-display target: null means the default display. A display id targets
+            // that display's windows/screen/screenshot (see getFreshWindows displayId).
+            val displayId = parseDisplayId(arguments)
             val cursorElement = arguments?.get("cursor")
             // Absent, JSON null, or a blank string ⇒ fresh cursorless capture (settled behavior 1).
             // A present, non-blank value (INCLUDING a non-primitive object/array) ⇒ paged path,
@@ -87,7 +90,7 @@ class GetScreenStateHandler
                     cursorElement is JsonNull ||
                     ((cursorElement as? JsonPrimitive)?.contentOrNull?.isBlank() == true)
             return if (isFresh) {
-                handleFreshRequest(includeScreenshot, annotate, formatOptions)
+                handleFreshRequest(includeScreenshot, annotate, formatOptions, displayId)
             } else {
                 McpToolUtils.untrustedTextResult(buildPagedText(cursorElement, includeScreenshot))
             }
@@ -104,6 +107,10 @@ class GetScreenStateHandler
         private fun parseAnnotate(arguments: JsonObject?): Boolean =
             !includeScreenshotEnabled || McpToolUtils.optionalBoolean(arguments, PARAM_ANNOTATE, true)
 
+        /** Optional display id; null (absent) means the default display. */
+        private fun parseDisplayId(arguments: JsonObject?): Int? =
+            arguments?.get(PARAM_DISPLAY_ID)?.jsonPrimitive?.intOrNull
+
         private fun parseFormatOptions(arguments: JsonObject?): ScreenStateFormatOptions =
             ScreenStateFormatOptions(
                 includeOffscreen = McpToolUtils.optionalBoolean(arguments, PARAM_INCLUDE_OFFSCREEN, true),
@@ -114,6 +121,7 @@ class GetScreenStateHandler
             includeScreenshot: Boolean,
             annotate: Boolean,
             options: ScreenStateFormatOptions,
+            displayId: Int?,
         ): CallToolResult {
             // getFreshWindows clears the framework accessibility cache before reading (see there),
             // so this fresh capture — and the node cache it populates for element/action tools —
@@ -122,12 +130,16 @@ class GetScreenStateHandler
             // original tree; the merge only collapses the tree shown to the LLM. Merged anchors keep
             // their original ids, so taps still resolve.
             val rawResult =
-                webViewNodeMerger.merge(getFreshWindows(treeParser, accessibilityServiceProvider, nodeCache))
+                webViewNodeMerger.merge(
+                    getFreshWindows(treeParser, accessibilityServiceProvider, nodeCache, displayId),
+                )
             // Redact the tree BEFORE anything downstream: the snapshot stores the REDACTED tree so paged
             // output and pseudonym mappings stay consistent. Fail-closed errors propagate as a tool error.
             val processed = privacyToolGate.tree(rawResult)
             val result = processed.result
-            val screenInfo = accessibilityServiceProvider.getScreenInfo()
+            val screenInfo =
+                if (displayId != null) accessibilityServiceProvider.getScreenInfo(displayId)
+                else accessibilityServiceProvider.getScreenInfo()
             val totalKept = compactTreeFormatter.countKeptNodes(result, options)
             val totalPages = ceilDiv(totalKept, CompactTreeFormatter.PAGE_SIZE)
             val compactOutput = buildFreshPageText(result, screenInfo, totalKept, totalPages, options)
@@ -138,7 +150,7 @@ class GetScreenStateHandler
                     "pages=$totalPages",
             )
             return if (includeScreenshot) {
-                buildScreenshotResult(result, screenInfo, compactOutput, processed.flaggedBounds, annotate)
+                buildScreenshotResult(result, screenInfo, compactOutput, processed.flaggedBounds, annotate, displayId)
             } else {
                 McpToolUtils.untrustedTextResult(compactOutput)
             }
@@ -213,6 +225,7 @@ class GetScreenStateHandler
             compactOutput: String,
             flaggedBounds: List<BoundsData>,
             annotate: Boolean,
+            displayId: Int?,
         ): CallToolResult {
             if (!screenCaptureProvider.isScreenCaptureAvailable()) {
                 throw McpToolException.PermissionDenied(
@@ -225,6 +238,7 @@ class GetScreenStateHandler
                 screenCaptureProvider.captureScreenshotBitmap(
                     maxWidth = SCREENSHOT_MAX_SIZE,
                     maxHeight = SCREENSHOT_MAX_SIZE,
+                    displayId = displayId,
                 )
             val resizedBitmap =
                 bitmapResult.getOrElse { exception ->
@@ -342,6 +356,7 @@ class GetScreenStateHandler
             internal const val PARAM_ANNOTATE = "annotate"
             internal const val PARAM_INCLUDE_OFFSCREEN = "include_offscreen"
             internal const val PARAM_INCLUDE_HIERARCHY = "include_hierarchy"
+            internal const val PARAM_DISPLAY_ID = "display_id"
             internal const val INVALID_CURSOR_MESSAGE =
                 "note:invalid cursor. Call get_screen_state without a cursor to get a fresh " +
                     "screen-state snapshot starting at page 1."
@@ -482,6 +497,15 @@ private fun getScreenStateProperties(includeScreenshotParamEnabled: Boolean): Js
                     "same value.",
             )
             put("default", true)
+        }
+        putJsonObject(GetScreenStateHandler.PARAM_DISPLAY_ID) {
+            put("type", "integer")
+            put(
+                "description",
+                "Display id to read instead of the default display (e.g. a virtual display " +
+                    "created for background control). Omit for the main screen. Use " +
+                    "android_virtual_display_list to discover active virtual displays.",
+            )
         }
     }
 
