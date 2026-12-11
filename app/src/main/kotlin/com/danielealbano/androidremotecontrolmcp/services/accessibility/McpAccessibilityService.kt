@@ -317,6 +317,28 @@ class McpAccessibilityService : AccessibilityService() {
         )
     }
 
+    /**
+     * Every display known to DisplayManager: the default (physical) display
+     * plus any virtual displays (e.g. created by scrcpy for background
+     * control). Virtual displays disappear when their creator exits.
+     */
+    fun listDisplays(): List<DisplayInfo> {
+        val displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        return displayManager.displays.map { display ->
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            display.getRealMetrics(metrics)
+            DisplayInfo(
+                displayId = display.displayId,
+                name = display.name,
+                width = metrics.widthPixels,
+                height = metrics.heightPixels,
+                densityDpi = metrics.densityDpi,
+                isDefault = display.displayId == Display.DEFAULT_DISPLAY,
+            )
+        }
+    }
+
     override fun onCreateInputMethod(): InputMethod {
         val method = McpInputMethod(this)
         inputMethodInstance = method
