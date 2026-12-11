@@ -26,16 +26,22 @@ import kotlin.coroutines.resume
  * One-shot probe for the virtual-display background-control approach.
  *
  * Runs on the real device (triggered from [ProbeVirtualDisplayActivity] via adb):
- *  1. creates a virtual display with [DisplayManager.createVirtualDisplay],
- *  2. launches a target app on it with [ActivityOptions.setLaunchDisplayId],
- *  3. checks whether [AccessibilityService.getWindows] exposes the virtual display's windows
- *     (the make-or-break question for node-based control),
+ *  1. creates a virtual display with [DisplayManager.createVirtualDisplay]
+ *     (skipped in external-display mode, where the display already exists,
+ *     e.g. created by scrcpy),
+ *  2. launches a target app on it with [ActivityOptions.setLaunchDisplayId]
+ *     (skipped in external-display mode; the app is launched via adb shell),
+ *  3. checks whether the accessibility service exposes the virtual display's
+ *     windows. The public [AccessibilityService.getWindows] only returns the
+ *     default display's windows (verified 2026-12-11); DSB reads virtual
+ *     displays via the hidden getWindowsOnAllDisplays() (reflection in
+ *     McpAccessibilityService), so the probe polls that too,
  *  4. tries a node click ([AccessibilityNodeInfo.ACTION_CLICK]) on a node of the virtual display,
  *  5. tries a node scroll ([AccessibilityNodeInfo.ACTION_SCROLL_FORWARD]),
  *  6. captures the virtual display with [AccessibilityService.takeScreenshot] (displayId variant),
  *  7. dispatches a coordinate tap gesture aimed at a virtual-display button and verifies the
  *     virtual display is unaffected (gestures have no displayId parameter, so they must land on
- *     the default display only).
+ *     the default display only — unless setDisplayId is used, as DSB does).
  *
  * The virtual display is always released in a `finally` block. The probe never starts the
  * app's MCP server, so it cannot collide with the production v0.4 server on port 8080.
@@ -108,6 +114,8 @@ object VirtualDisplayProbe {
         val virtualDisplayId: Int?,
         val virtualDisplayError: String?,
         val allDisplayIdsSeen: List<Int>,
+        /** DisplayIds seen via the hidden getWindowsOnAllDisplays() (DSB's API). */
+        val hiddenApiDisplayIds: List<Int>,
         val virtualDisplayWindowFound: Boolean,
         val virtualDisplayWindows: List<ProbeWindowInfo>,
         val nodeClick: NodeClickResult?,
@@ -131,12 +139,18 @@ object VirtualDisplayProbe {
     /**
      * Runs the whole probe. Never throws: every failure is recorded in the returned result.
      * Must be called from a coroutine (it suspends while polling).
+     *
+     * @param externalDisplayId when set, the probe does NOT create its own display
+     *   and does NOT launch the target app: it uses the already-existing display
+     *   (e.g. a scrcpy-created one, app launched on it via `adb shell am start
+     *   --display <id>`) and probes it directly. This is the DSB setup.
      */
     @Suppress("TooGenericExceptionCaught")
     suspend fun run(
         context: Context,
         service: McpAccessibilityService,
         targetPackage: String,
+        externalDisplayId: Int? = null,
     ): ProbeResult {
         val startedAt = System.currentTimeMillis()
         val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -146,6 +160,7 @@ object VirtualDisplayProbe {
         var virtualDisplayError: String? = null
         var targetUsed: String? = null
         var allDisplayIds = emptyList<Int>()
+        var hiddenApiDisplayIds = emptyList<Int>()
         var virtualWindows = emptyList<ProbeWindowInfo>()
         var virtualWindowFound = false
         var clickResult: NodeClickResult? = null
@@ -155,61 +170,78 @@ object VirtualDisplayProbe {
         var released = false
 
         try {
-            // 1. Create the virtual display.
-            imageReader = ImageReader.newInstance(PROBE_WIDTH, PROBE_HEIGHT, PixelFormat.RGBA_8888, 2)
-            // NOTE: VIRTUAL_DISPLAY_FLAG_PUBLIC requires CAPTURE_VIDEO_OUTPUT
-            // (signature permission) or a MediaProjection token, which a regular
-            // app cannot obtain (SecurityException on 2026-12-11 probe run).
-            // A private display (flags = 0) needs no such permission; other apps
-            // can still be launched onto it via ActivityOptions.setLaunchDisplayId.
-            virtualDisplay =
-                displayManager.createVirtualDisplay(
-                    "MCP Probe",
-                    PROBE_WIDTH,
-                    PROBE_HEIGHT,
-                    PROBE_DENSITY_DPI,
-                    imageReader.surface,
-                    0,
-                )
-            virtualDisplayId = virtualDisplay.display.displayId
-            Log.i(TAG, "step1 virtual display created: displayId=$virtualDisplayId")
-
-            // 2. Launch the target app on the virtual display (fall back to Settings).
-            val candidates = listOf(targetPackage, FALLBACK_TARGET_PACKAGE).distinct()
-            for (candidate in candidates) {
-                val launched = launchOnDisplay(context, candidate, virtualDisplayId)
-                if (launched) {
-                    targetUsed = candidate
-                    break
-                }
-                Log.w(TAG, "step2 launch failed for $candidate, trying next candidate")
-            }
-            if (targetUsed == null) {
-                virtualDisplayError = "Could not launch any target app on display $virtualDisplayId"
-                Log.e(TAG, "step2 $virtualDisplayError")
+            if (externalDisplayId != null) {
+                // External display mode (DSB/scrcpy setup): the display already
+                // exists and the target app was launched on it via adb shell.
+                // Skip creation (step 1) and launch (step 2) entirely.
+                virtualDisplayId = externalDisplayId
+                targetUsed = targetPackage
+                Log.i(TAG, "external display mode: displayId=$virtualDisplayId target=$targetPackage")
             } else {
-                Log.i(TAG, "step2 launched $targetUsed on display $virtualDisplayId")
+                // 1. Create the virtual display.
+                imageReader = ImageReader.newInstance(PROBE_WIDTH, PROBE_HEIGHT, PixelFormat.RGBA_8888, 2)
+                // NOTE: VIRTUAL_DISPLAY_FLAG_PUBLIC requires CAPTURE_VIDEO_OUTPUT
+                // (signature permission) or a MediaProjection token, which a regular
+                // app cannot obtain (SecurityException on 2026-12-11 probe run).
+                // A private display (flags = 0) needs no such permission; other apps
+                // can still be launched onto it via ActivityOptions.setLaunchDisplayId.
+                virtualDisplay =
+                    displayManager.createVirtualDisplay(
+                        "MCP Probe",
+                        PROBE_WIDTH,
+                        PROBE_HEIGHT,
+                        PROBE_DENSITY_DPI,
+                        imageReader.surface,
+                        0,
+                    )
+                virtualDisplayId = virtualDisplay.display.displayId
+                Log.i(TAG, "step1 virtual display created: displayId=$virtualDisplayId")
+
+                // 2. Launch the target app on the virtual display (fall back to Settings).
+                val candidates = listOf(targetPackage, FALLBACK_TARGET_PACKAGE).distinct()
+                for (candidate in candidates) {
+                    val launched = launchOnDisplay(context, candidate, virtualDisplayId)
+                    if (launched) {
+                        targetUsed = candidate
+                        break
+                    }
+                    Log.w(TAG, "step2 launch failed for $candidate, trying next candidate")
+                }
+                if (targetUsed == null) {
+                    virtualDisplayError = "Could not launch any target app on display $virtualDisplayId"
+                    Log.e(TAG, "step2 $virtualDisplayError")
+                } else {
+                    Log.i(TAG, "step2 launched $targetUsed on display $virtualDisplayId")
+                }
             }
 
-            // 3. Poll getWindows() for a window on the virtual display.
+            // 3. Poll windows for the virtual display. The public getWindows()
+            // only sees the default display; the hidden getWindowsOnAllDisplays()
+            // (DSB's API, via reflection in McpAccessibilityService) is what
+            // exposes virtual-display windows. Record both.
             val deadline = System.currentTimeMillis() + LAUNCH_WAIT_MS
             var foundWindow: AccessibilityWindowInfo? = null
             while (System.currentTimeMillis() < deadline) {
                 val windows = service.getAccessibilityWindows()
                 allDisplayIds = windows.map { it.displayId }.distinct().sorted()
-                Log.i(TAG, "step3 poll: ${windows.size} windows, displayIds=$allDisplayIds")
+                hiddenApiDisplayIds = service.getWindowsOnAllDisplays()
+                    .map { it.displayId }.distinct().sorted()
+                Log.i(TAG, "step3 poll: ${windows.size} windows, displayIds=$allDisplayIds, hiddenApiDisplayIds=$hiddenApiDisplayIds")
                 foundWindow = windows.firstOrNull { it.displayId == virtualDisplayId }
                 if (foundWindow != null) break
                 delay(POLL_INTERVAL_MS)
             }
             val windowsNow = service.getAccessibilityWindows()
             allDisplayIds = windowsNow.map { it.displayId }.distinct().sorted()
+            hiddenApiDisplayIds = service.getWindowsOnAllDisplays()
+                .map { it.displayId }.distinct().sorted()
             virtualWindows = windowsNow.map { describeWindow(it) }
             virtualWindowFound = windowsNow.any { it.displayId == virtualDisplayId }
             Log.i(
                 TAG,
                 "step3 virtual display window found=$virtualWindowFound " +
-                    "(windows=${windowsNow.size}, displayIds=$allDisplayIds)",
+                    "(windows=${windowsNow.size}, displayIds=$allDisplayIds, " +
+                    "hiddenApiDisplayIds=$hiddenApiDisplayIds)",
             )
 
             if (virtualWindowFound) {
@@ -256,6 +288,7 @@ object VirtualDisplayProbe {
             virtualDisplayId = virtualDisplayId,
             virtualDisplayError = virtualDisplayError,
             allDisplayIdsSeen = allDisplayIds,
+            hiddenApiDisplayIds = hiddenApiDisplayIds,
             virtualDisplayWindowFound = virtualWindowFound,
             virtualDisplayWindows = virtualWindows,
             nodeClick = clickResult,
