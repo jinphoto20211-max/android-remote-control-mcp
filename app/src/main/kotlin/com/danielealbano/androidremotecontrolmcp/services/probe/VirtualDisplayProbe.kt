@@ -157,6 +157,11 @@ object VirtualDisplayProbe {
         try {
             // 1. Create the virtual display.
             imageReader = ImageReader.newInstance(PROBE_WIDTH, PROBE_HEIGHT, PixelFormat.RGBA_8888, 2)
+            // NOTE: VIRTUAL_DISPLAY_FLAG_PUBLIC requires CAPTURE_VIDEO_OUTPUT
+            // (signature permission) or a MediaProjection token, which a regular
+            // app cannot obtain (SecurityException on 2026-12-11 probe run).
+            // A private display (flags = 0) needs no such permission; other apps
+            // can still be launched onto it via ActivityOptions.setLaunchDisplayId.
             virtualDisplay =
                 displayManager.createVirtualDisplay(
                     "MCP Probe",
@@ -164,7 +169,7 @@ object VirtualDisplayProbe {
                     PROBE_HEIGHT,
                     PROBE_DENSITY_DPI,
                     imageReader.surface,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC,
+                    0,
                 )
             virtualDisplayId = virtualDisplay.display.displayId
             Log.i(TAG, "step1 virtual display created: displayId=$virtualDisplayId")
