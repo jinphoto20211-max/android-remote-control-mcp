@@ -15,6 +15,7 @@ import com.danielealbano.androidremotecontrolmcp.services.accessibility.ActionEx
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.BoundsData
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.CompactTreeFormatter
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.MultiWindowResult
+import com.danielealbano.androidremotecontrolmcp.services.accessibility.DisplayInfo
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.ScreenInfo
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.ScreenStateFormatOptions
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.ScreenStateSnapshot
@@ -389,6 +390,70 @@ class GetScreenStateHandler
  * Called from [McpServerService.startServer] during server startup.
  */
 @Suppress("LongParameterList")
+// ─────────────────────────────────────────────────────────────────────────────
+// virtual_display_list
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * MCP tool handler for `virtual_display_list`.
+ *
+ * Lists every display known to DisplayManager: the default (physical) display
+ * and any virtual displays (e.g. created by scrcpy for background control).
+ * Pass a display_id from this list to `get_screen_state` to read that
+ * display's windows, and to `click_node` to tap its nodes.
+ */
+class ListVirtualDisplaysHandler
+    @Inject
+    constructor(
+        private val accessibilityServiceProvider: AccessibilityServiceProvider,
+    ) {
+        suspend fun execute(arguments: JsonObject?): CallToolResult {
+            if (!accessibilityServiceProvider.isReady()) {
+                throw McpToolException.PermissionDenied(
+                    "Accessibility service not enabled or not ready. " +
+                        "Please enable it in Android Settings > Accessibility.",
+                )
+            }
+            val displays = accessibilityServiceProvider.listDisplays()
+            val text = buildString {
+                appendLine("displays:${displays.size}")
+                for (display in displays) {
+                    append("display_id:${display.displayId}")
+                    append("\tname:${display.name}")
+                    append("\tsize:${display.width}x${display.height}")
+                    append("\tdensity:${display.densityDpi}")
+                    if (display.isDefault) append("\tdefault")
+                    appendLine()
+                }
+            }
+            return McpToolUtils.textResult(text.trimEnd())
+        }
+
+        fun register(
+            registrar: LoggedToolRegistrar,
+            toolNamePrefix: String,
+        ) {
+            registrar.addTool(
+                toolName = TOOL_NAME,
+                name = "$toolNamePrefix$TOOL_NAME",
+                description =
+                    "Lists every display: the default (physical) display and any virtual " +
+                        "displays (e.g. created by scrcpy for background control). " +
+                        "Use a display_id from this list with ${toolNamePrefix}get_screen_state " +
+                        "to read that display's windows.",
+                inputSchema =
+                    ToolSchema(
+                        properties = buildJsonObject {},
+                        required = emptyList(),
+                    ),
+            ) { request -> execute(request.arguments) }
+        }
+
+        companion object {
+            const val TOOL_NAME = "virtual_display_list"
+        }
+    }
+
 fun registerScreenIntrospectionTools(
     registrar: LoggedToolRegistrar,
     treeParser: AccessibilityTreeParser,
@@ -425,6 +490,11 @@ fun registerScreenIntrospectionTools(
             toolNamePrefix,
             includeScreenshotParamEnabled = perms.isParamEnabled(GetScreenStateHandler.TOOL_NAME, "include_screenshot"),
         )
+    }
+    if (perms.isToolEnabled(ListVirtualDisplaysHandler.TOOL_NAME)) {
+        ListVirtualDisplaysHandler(
+            accessibilityServiceProvider,
+        ).register(registrar, toolNamePrefix)
     }
     if (perms.isToolEnabled(GetNodeScreenshotsTool.TOOL_NAME)) {
         GetNodeScreenshotsTool(
