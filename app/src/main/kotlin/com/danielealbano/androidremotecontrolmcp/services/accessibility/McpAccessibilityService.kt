@@ -6,11 +6,13 @@ import android.accessibilityservice.InputMethod
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
+import android.util.DisplayMetrics
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -289,6 +291,28 @@ class McpAccessibilityService : AccessibilityService() {
             width = width,
             height = height,
             densityDpi = densityDpi,
+            orientation = orientation,
+        )
+    }
+
+    /**
+     * Screen info for a specific display (e.g. a virtual display created by scrcpy).
+     * The size/density come from that display via DisplayManager, not the default one.
+     */
+    fun getScreenInfo(displayId: Int): ScreenInfo {
+        val displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val display = displayManager.getDisplay(displayId)
+            ?: throw IllegalArgumentException("No display with id $displayId")
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        display.getRealMetrics(metrics)
+        val orientation =
+            if (metrics.widthPixels >= metrics.heightPixels) ScreenInfo.ORIENTATION_LANDSCAPE
+            else ScreenInfo.ORIENTATION_PORTRAIT
+        return ScreenInfo(
+            width = metrics.widthPixels,
+            height = metrics.heightPixels,
+            densityDpi = metrics.densityDpi,
             orientation = orientation,
         )
     }
