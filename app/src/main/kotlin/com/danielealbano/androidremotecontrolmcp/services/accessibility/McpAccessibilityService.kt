@@ -199,7 +199,7 @@ class McpAccessibilityService : AccessibilityService() {
             Log.w(TAG, "getWindows() failed: ${e.message}")
             emptyList()
         }
-        val viaHidden = getWindowsOnAllDisplays()
+        val viaHidden = getWindowsOnAllDisplaysReflective()
         if (viaHidden.isEmpty()) return viaPublic
         val byId = LinkedHashMap<Int, AccessibilityWindowInfo>()
         for (w in viaPublic) byId[w.id] = w
@@ -210,10 +210,14 @@ class McpAccessibilityService : AccessibilityService() {
     /**
      * Windows from ALL displays via the hidden
      * AccessibilityService.getWindowsOnAllDisplays() (@hide, SparseArray
-     * keyed by displayId). Called via reflection because the API is hidden.
+     * keyed by displayId). Called via reflection because the API is hidden
+     * (and absent below API 34). Named differently from the framework method
+     * on purpose: the framework method is public from API 34, so a function
+     * with the same name would hide it and need an `override` modifier —
+     * and an override would recurse, since reflection dispatch is virtual.
      * Returns empty on failure (null result, reflection blocked, ...).
      */
-    fun getWindowsOnAllDisplays(): List<AccessibilityWindowInfo> {
+    fun getWindowsOnAllDisplaysReflective(): List<AccessibilityWindowInfo> {
         return try {
             val method = AccessibilityService::class.java.getMethod("getWindowsOnAllDisplays")
             @Suppress("UNCHECKED_CAST")
