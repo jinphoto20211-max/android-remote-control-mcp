@@ -318,13 +318,25 @@ class McpAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Every display known to DisplayManager: the default (physical) display
-     * plus any virtual displays (e.g. created by scrcpy for background
-     * control). Virtual displays disappear when their creator exits.
+     * Every display that currently has windows, plus the default display.
+     *
+     * NOTE: DisplayManager.getDisplays() does NOT return scrcpy-created
+     * private virtual displays, so the list is derived from the windows
+     * reported by getAccessibilityWindows() (which merges the public
+     * windows with the hidden getWindowsOnAllDisplays()). A virtual display
+     * with no app running on it has no windows and is not listed — which is
+     * fine, since only displays with an app are usable. Virtual displays
+     * disappear when their creator (scrcpy) exits.
      */
     fun listDisplays(): List<DisplayInfo> {
         val displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        return displayManager.displays.map { display ->
+        val displayIds = LinkedHashSet<Int>()
+        displayIds.add(Display.DEFAULT_DISPLAY)
+        for (window in getAccessibilityWindows()) {
+            displayIds.add(window.displayId)
+        }
+        return displayIds.mapNotNull { displayId ->
+            val display = displayManager.getDisplay(displayId) ?: return@mapNotNull null
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             display.getRealMetrics(metrics)
@@ -336,7 +348,7 @@ class McpAccessibilityService : AccessibilityService() {
                 densityDpi = metrics.densityDpi,
                 isDefault = display.displayId == Display.DEFAULT_DISPLAY,
             )
-        }
+        }.sortedBy { it.displayId }
     }
 
     override fun onCreateInputMethod(): InputMethod {
