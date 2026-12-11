@@ -28,6 +28,10 @@ class AccessibilityServiceProviderImpl
             McpAccessibilityService.instance?.getScreenInfo()
                 ?: throw McpToolException.PermissionDenied("Accessibility service not available")
 
+        override fun getScreenInfo(displayId: Int): ScreenInfo =
+            McpAccessibilityService.instance?.getScreenInfo(displayId)
+                ?: throw McpToolException.PermissionDenied("Accessibility service not available")
+
         override fun isReady(): Boolean = McpAccessibilityService.instance?.isReady() == true
 
         override fun getContext(): Context? = McpAccessibilityService.instance
