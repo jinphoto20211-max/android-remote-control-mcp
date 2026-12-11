@@ -27,6 +27,12 @@ interface AccessibilityServiceProvider {
      */
     fun getScreenInfo(displayId: Int): ScreenInfo
 
+    /**
+     * Every display known to DisplayManager: the default display plus any
+     * virtual displays (e.g. created by scrcpy). See [DisplayInfo].
+     */
+    fun listDisplays(): List<DisplayInfo>
+
     fun isReady(): Boolean
 
     fun getContext(): Context?
