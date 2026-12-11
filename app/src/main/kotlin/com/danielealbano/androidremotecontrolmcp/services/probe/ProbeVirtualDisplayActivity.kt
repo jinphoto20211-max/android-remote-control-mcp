@@ -33,6 +33,13 @@ import java.io.File
  * adb logcat -d | grep PROBE_VD_RESULT
  * adb pull /storage/emulated/0/Android/data/<app-id>/files/probe-virtual-display-result.json
  * ```
+ * External-display mode (DSB/scrcpy setup): the display already exists
+ * (created by scrcpy) and the target app was launched on it via adb shell.
+ * Pass its id and the probe skips display creation + app launch:
+ * ```
+ * adb shell am start -n <app-id>/...ProbeVirtualDisplayActivity \
+ *   --es target com.coupang.mobile --ei displayId 261
+ * ```
  * Where `<app-id>` is `com.danielealbano.androidremotecontrolmcp.gms.debug` for the probe build.
  * The accessibility service of the probe build must be enabled first (via adb
  * `settings put secure enabled_accessibility_services ...` or in Settings).
@@ -53,8 +60,14 @@ class ProbeVirtualDisplayActivity : Activity() {
         setContentView(statusView)
 
         val target = intent.getStringExtra(EXTRA_TARGET) ?: DEFAULT_TARGET
+        val externalDisplayId =
+            if (intent.hasExtra(EXTRA_DISPLAY_ID)) {
+                intent.getIntExtra(EXTRA_DISPLAY_ID, -1).takeIf { it >= 0 }
+            } else {
+                null
+            }
         scope.launch {
-            val result = runProbeWithServiceWait(target)
+            val result = runProbeWithServiceWait(target, externalDisplayId)
             val json = Json { prettyPrint = true; encodeDefaults = true }
                 .encodeToString<VirtualDisplayProbe.ProbeResult>(result)
             Log.i(TAG_RESULT, json)
@@ -69,7 +82,10 @@ class ProbeVirtualDisplayActivity : Activity() {
         super.onDestroy()
     }
 
-    private suspend fun runProbeWithServiceWait(target: String): VirtualDisplayProbe.ProbeResult {
+    private suspend fun runProbeWithServiceWait(
+        target: String,
+        externalDisplayId: Int?,
+    ): VirtualDisplayProbe.ProbeResult {
         val deadline = System.currentTimeMillis() + SERVICE_WAIT_MS
         var service: McpAccessibilityService? = null
         while (System.currentTimeMillis() < deadline) {
@@ -87,6 +103,7 @@ class ProbeVirtualDisplayActivity : Activity() {
                 virtualDisplayError = "Accessibility service not connected " +
                     "(enable it for the probe build first)",
                 allDisplayIdsSeen = emptyList(),
+                hiddenApiDisplayIds = emptyList(),
                 virtualDisplayWindowFound = false,
                 virtualDisplayWindows = emptyList(),
                 nodeClick = null,
@@ -98,8 +115,8 @@ class ProbeVirtualDisplayActivity : Activity() {
                 serviceConnected = false,
             )
         }
-        Log.i(TAG, "accessibility service connected, starting probe for target=$target")
-        return VirtualDisplayProbe.run(this, service, target)
+        Log.i(TAG, "accessibility service connected, starting probe for target=$target externalDisplayId=$externalDisplayId")
+        return VirtualDisplayProbe.run(this, service, target, externalDisplayId)
     }
 
     private fun writeResultFile(json: String) {
@@ -123,6 +140,7 @@ class ProbeVirtualDisplayActivity : Activity() {
         private const val SERVICE_WAIT_MS = 15_000L
         private const val SERVICE_POLL_MS = 500L
         const val EXTRA_TARGET = "target"
+        const val EXTRA_DISPLAY_ID = "displayId"
         const val DEFAULT_TARGET = "com.coupang.mobile"
     }
 }
