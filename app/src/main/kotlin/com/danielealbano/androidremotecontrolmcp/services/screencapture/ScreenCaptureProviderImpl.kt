@@ -40,6 +40,7 @@ class ScreenCaptureProviderImpl
             quality: Int,
             maxWidth: Int?,
             maxHeight: Int?,
+            displayId: Int?,
         ): Result<ScreenshotData> {
             val validation = validateService()
             if (validation is ServiceValidation.Invalid) {
@@ -48,7 +49,7 @@ class ScreenCaptureProviderImpl
             val service = (validation as ServiceValidation.Valid).service
 
             val bitmap =
-                service.takeScreenshotBitmap()
+                (if (displayId != null) service.takeScreenshotBitmap(displayId) else service.takeScreenshotBitmap())
                     ?: return Result.failure(
                         McpToolException.ActionFailed("Screenshot capture failed or timed out"),
                     )
@@ -74,6 +75,7 @@ class ScreenCaptureProviderImpl
         override suspend fun captureScreenshotBitmap(
             maxWidth: Int?,
             maxHeight: Int?,
+            displayId: Int?,
         ): Result<Bitmap> {
             val validation = validateService()
             if (validation is ServiceValidation.Invalid) {
@@ -82,7 +84,7 @@ class ScreenCaptureProviderImpl
             val service = (validation as ServiceValidation.Valid).service
 
             val bitmap =
-                service.takeScreenshotBitmap()
+                (if (displayId != null) service.takeScreenshotBitmap(displayId) else service.takeScreenshotBitmap())
                     ?: return Result.failure(
                         McpToolException.ActionFailed("Screenshot capture failed or timed out"),
                     )
